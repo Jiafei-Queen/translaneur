@@ -62,6 +62,10 @@ export interface Settings {
   // (even after the user drags it); when off it sits where it is placed.
   // See docs/menus.md.
   selectionBubbleFollow: boolean
+  // Whether Translation only mode plays a vertical flip animation when
+  // replacing original text with the translation. On by default.
+  // See docs/rendering/flip-animation.md.
+  flipAnimation: boolean
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -76,6 +80,7 @@ const DEFAULT_SETTINGS: Settings = {
   glossary: '',
   translateTitle: true,
   selectionBubbleFollow: true,
+  flipAnimation: true,
   openai: {
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',

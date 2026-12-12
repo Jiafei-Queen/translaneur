@@ -72,6 +72,7 @@ const openaiSettings: Settings = {
   retranslateHotkey: 'Alt+R',
   translateTitle: false,
   selectionBubbleFollow: true,
+  flipAnimation: true,
   openai: {
     apiKey: 'test-key',
     baseUrl: 'https://api.example.com/v1',
@@ -356,6 +357,7 @@ const msSettings: Settings = {
   retranslateHotkey: 'Alt+R',
   translateTitle: false,
   selectionBubbleFollow: true,
+  flipAnimation: true,
   openai: {
     apiKey: '',
     baseUrl: '',
@@ -667,6 +669,7 @@ const impSettings: Settings = {
   retranslateHotkey: 'Alt+R',
   translateTitle: false,
   selectionBubbleFollow: true,
+  flipAnimation: true,
   openai: {
     apiKey: '',
     baseUrl: '',

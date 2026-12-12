@@ -103,6 +103,17 @@ describe('storage', () => {
     expect((await getSettings()).selectionBubbleFollow).toBe(false)
   })
 
+  it('flip animation defaults to on and an explicit off round-trips', async () => {
+    const { getSettings, saveSettings } = await import('./storage')
+    expect((await getSettings()).flipAnimation).toBe(true)
+
+    localStore.set('settings', { provider: 'google' })
+    expect((await getSettings()).flipAnimation).toBe(true)
+
+    await saveSettings({ flipAnimation: false })
+    expect((await getSettings()).flipAnimation).toBe(false)
+  })
+
   it('migrates a stored hotkey into toggleHotkey', async () => {
     // Pre-0.2.2 profiles have one shortcut under `hotkey`. It is the user's own
     // binding, so the upgrade must carry it across rather than drop it back to

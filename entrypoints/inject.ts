@@ -30,7 +30,14 @@ import {
   showToastBar,
   hideToastBar,
 } from '@/lib/render'
-import { getSettings, saveSettings, type RenderMode } from '@/lib/storage'
+import {
+  FLIP_CLASS,
+  cancelFlipAnimations,
+  hasActiveFlipAnimations,
+  isFlipAnimating,
+  onAllFlipAnimationsDone,
+} from '@/lib/flip-animation'
+import { getSettings, saveSettings, type RenderMode, type Settings } from '@/lib/storage'
 import { isUrlOnly, debugTime } from '@/lib/utils'
 import { describeExtraction } from '@/lib/diag'
 import {
@@ -330,6 +337,8 @@ export default defineUnlistedScript(() => {
           replaceWithTranslation([block], [translated], {
             renderMode,
             skipSelectors: extractOpts.skipSelectors,
+            flipAnimation: flipAnimationEnabled,
+            onDomMutate: discardSelfMutations,
           })
           discardSelfMutations()
         })
@@ -338,7 +347,11 @@ export default defineUnlistedScript(() => {
           if (!isTranslating || isStale(block)) return
           replaceWithError([block], (retryBlocks) => {
             translateBatch(retryBlocks)
-          }, { renderMode, skipSelectors: extractOpts.skipSelectors })
+          }, {
+            renderMode,
+            skipSelectors: extractOpts.skipSelectors,
+            flipAnimation: flipAnimationEnabled,
+          })
           discardSelfMutations()
         })
     }
@@ -417,8 +430,11 @@ export default defineUnlistedScript(() => {
     // underneath it, so the wrapper is purely additive and costs no layout
     // shift when the translation lands in place. Attribute hints have nowhere
     // to put a ring — a form control renders its value, not its children.
-    injectLoading(blocks.filter((b) => !b.attribute))
-    discardSelfMutations()
+    // Skip the ring when translation-only flip animation is on.
+    if (!(renderMode === 'translation-only' && flipAnimationEnabled)) {
+      injectLoading(blocks.filter((b) => !b.attribute))
+      discardSelfMutations()
+    }
     translateBatch(blocks)
   }
 
@@ -612,6 +628,8 @@ export default defineUnlistedScript(() => {
         replaceWithTranslation([block], [translated], {
           renderMode,
           skipSelectors: extractOpts.skipSelectors,
+          flipAnimation: flipAnimationEnabled,
+          onDomMutate: discardSelfMutations,
         })
         discardSelfMutations()
       } catch {
@@ -662,6 +680,7 @@ export default defineUnlistedScript(() => {
       if (!el.hasAttribute(PROCESSED_ATTR)) continue
       const storedText = el.getAttribute('data-imp-text')
       if (!storedText) continue
+      if (isFlipAnimating(el)) cancelFlipAnimations(el)
       const currentText = currentBlockSource(el as HTMLElement)
       if (storedText === currentText) continue
       retranslateElement(el, currentText)
@@ -696,6 +715,7 @@ export default defineUnlistedScript(() => {
         if (addedEl.classList?.contains(RESULT_CLASS)) continue
         if (addedEl.classList?.contains('imp-translate-br')) continue
         if (addedEl.classList?.contains(SPACER_CLASS)) continue
+        if (addedEl.classList?.contains(FLIP_CLASS)) continue
         if (addedEl.hasAttribute('data-imp-wrap')) continue
         if (addedEl.hasAttribute(PROCESSED_ATTR)) continue
         if (addedEl.closest(`[${PROCESSED_ATTR}]`)) continue
@@ -875,6 +895,7 @@ export default defineUnlistedScript(() => {
 
   let debugMode = false
   let translateTitleEnabled = false
+  let flipAnimationEnabled = true
 
   async function loadDeveloperSettings() {
     try {
@@ -884,6 +905,7 @@ export default defineUnlistedScript(() => {
       debugMode = settings.debugMode === true
       renderMode = settings.renderMode === 'translation-only' ? 'translation-only' : 'bilingual'
       translateTitleEnabled = settings.translateTitle === true
+      flipAnimationEnabled = settings.flipAnimation !== false
     } catch {}
   }
 
@@ -937,6 +959,9 @@ export default defineUnlistedScript(() => {
       rootMargin: '0px 0px 100% 0px',
     })
     t('observer created')
+    // Settle any in-flight restore-to-original flip animations before walking
+    // the DOM so extraction sees clean original text nodes.
+    cancelFlipAnimations(document.body)
     const blocks = extractBlocks(document.body, extractOpts)
     t(`extractBlocks done — ${blocks.length} blocks`)
     // Thunderbird diagnostics: with Debug Mode on, report what the extractor
@@ -978,7 +1003,7 @@ export default defineUnlistedScript(() => {
     delayedRescanTimer = setTimeout(rescanBlocks, 1000)
   }
 
-  function stopTranslation(keepToast = false) {
+  function stopTranslation(keepToast = false, animate = !keepToast) {
     isTranslating = false
     // Drop edit mode with the translations it was editing (no save/restore
     // loop); the wrappers are about to be torn down anyway.
@@ -1025,8 +1050,16 @@ export default defineUnlistedScript(() => {
     document.removeEventListener('scroll', onScroll, { capture: true })
     stopTitleTranslation()
     stopSubjectTranslation()
-    clearTranslations(document.body)
-    removeStyles()
+    const animateRestore =
+      animate && renderMode === 'translation-only' && flipAnimationEnabled
+    clearTranslations(document.body, { animateRestore })
+    if (hasActiveFlipAnimations()) {
+      onAllFlipAnimationsDone(() => {
+        if (!isTranslating) removeStyles()
+      })
+    } else {
+      removeStyles()
+    }
     removeDebugStyles()
     debugMode = false
     if (!keepToast) dismissToast()
@@ -1252,6 +1285,10 @@ export default defineUnlistedScript(() => {
     .catch(() => {})
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return
+    if (changes.settings?.newValue) {
+      const nextSettings = changes.settings.newValue as Partial<Settings>
+      flipAnimationEnabled = nextSettings.flipAnimation !== false
+    }
     if (window.self !== window.top) return
     if (myTabId === null) return
     const next = changes[`${TAB_WAKEUP_PREFIX}${myTabId}`]?.newValue as TabWakeup | undefined
@@ -1263,7 +1300,7 @@ export default defineUnlistedScript(() => {
     if (!e.persisted) return
     const lang = await messager.sendMessage('getSelfTabState')
     if (!lang && isTranslating) {
-      stopTranslation()
+      stopTranslation(false, false)
       return
     }
     // BFCache restore race: on a refresh (F5), Chrome may fire pageshow
@@ -1275,7 +1312,7 @@ export default defineUnlistedScript(() => {
       await new Promise((r) => setTimeout(r, 100))
       const lang2 = await messager.sendMessage('getSelfTabState')
       if (!lang2 && isTranslating) {
-        stopTranslation()
+        stopTranslation(false, false)
       }
     }
   })

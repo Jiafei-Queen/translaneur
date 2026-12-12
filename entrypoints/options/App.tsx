@@ -463,6 +463,26 @@ export function App() {
 
             <div className="flex items-start gap-2">
               <Checkbox
+                id="flip-animation"
+                checked={settings.flipAnimation}
+                onCheckedChange={(checked) =>
+                  update({ flipAnimation: checked === true })
+                }
+              />
+              <div className="grid gap-0.5 leading-none">
+                <Label htmlFor="flip-animation" className="cursor-pointer">
+                  Flip animation
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Plays a vertical flip transition when translating and
+                  restoring text in Translation only mode, without showing
+                  loading spinners.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2">
+              <Checkbox
                 id="translate-title"
                 checked={settings.translateTitle}
                 onCheckedChange={(checked) =>

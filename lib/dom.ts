@@ -1,4 +1,10 @@
 import { buildMarkedSource } from './align'
+import {
+  cancelFlipAnimations,
+  isElementInViewport,
+  startFlipAnimation,
+  type FlipRunPair,
+} from './flip-animation'
 
 const INLINE_TAGS = new Set([
   '#text', 'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'br',
@@ -882,7 +888,10 @@ export function swapTextNodes(runs: Text[], pieces: string[]): void {
   })
 }
 
-export function restoreTextNodes(root: ParentNode): void {
+export function restoreTextNodes(
+  root: ParentNode,
+  restored?: FlipRunPair[],
+): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node as Text
@@ -890,11 +899,16 @@ export function restoreTextNodes(root: ParentNode): void {
     if (!entry) continue
     // The page rewrote this node after our swap: its current content is the
     // new truth — never clobber it with a stale original.
-    if (text.data === entry.written) text.data = entry.orig
+    if (text.data === entry.written) {
+      if (restored && entry.written !== entry.orig) {
+        restored.push({ node: text, from: entry.written, to: entry.orig })
+      }
+      text.data = entry.orig
+    }
     runOriginals.delete(text)
   }
   root.querySelectorAll('*').forEach((el) => {
-    if (el.shadowRoot) restoreTextNodes(el.shadowRoot)
+    if (el.shadowRoot) restoreTextNodes(el.shadowRoot, restored)
   })
 }
 
@@ -936,9 +950,51 @@ function restoreInlineStyles(el: Element) {
   }
 }
 
-export function clearTranslations(root: Element = document.body) {
+export interface ClearTranslationsOpts {
+  /** Play the vertical flip animation when restoring visible text to original. */
+  animateRestore?: boolean
+}
+
+export function clearTranslations(
+  root: Element = document.body,
+  opts?: ClearTranslationsOpts,
+) {
+  // Settle any in-flight flip animations before restoring text nodes so
+  // temporary wrappers unwrap and each run matches runOriginals' `written`.
+  cancelFlipAnimations(root)
+
+  const restoreGroups = opts?.animateRestore
+    ? new Map<HTMLElement, FlipRunPair[]>()
+    : null
+
+  function collectVisibleRestores(pairs: FlipRunPair[]) {
+    if (!restoreGroups) return
+    const visibilityCache = new Map<HTMLElement, boolean>()
+    for (const pair of pairs) {
+      const parent = pair.node.parentElement
+      if (!parent) continue
+      const owner =
+        (parent.closest(`[${PROCESSED_ATTR}]`) as HTMLElement | null) ?? parent
+      let visible = visibilityCache.get(owner)
+      if (visible === undefined) {
+        visible = isElementInViewport(owner)
+        visibilityCache.set(owner, visible)
+      }
+      if (!visible) continue
+      // `[data-imp-wrap]` wrappers are unwrapped below; anchor to their
+      // surviving parent element instead.
+      const anchor = owner.hasAttribute(WRAP_ATTR) ? owner.parentElement : owner
+      if (!anchor) continue
+      const list = restoreGroups.get(anchor)
+      if (list) list.push(pair)
+      else restoreGroups.set(anchor, [pair])
+    }
+  }
+
   function clearScope(scope: ParentNode) {
-    restoreTextNodes(scope)
+    const restored: FlipRunPair[] | undefined = restoreGroups ? [] : undefined
+    restoreTextNodes(scope, restored)
+    if (restored && restored.length > 0) collectVisibleRestores(restored)
     scope.querySelectorAll(`.${RESULT_CLASS}`).forEach((el) => el.remove())
     scope.querySelectorAll('.imp-translate-br').forEach((el) => el.remove())
     scope.querySelectorAll(`.${SPACER_CLASS}`).forEach((el) => el.remove())
@@ -968,6 +1024,12 @@ export function clearTranslations(root: Element = document.body) {
   root.removeAttribute(PROCESSED_ATTR)
   root.removeAttribute('data-imp-text')
   root.removeAttribute('data-imp-noop')
+
+  if (restoreGroups) {
+    for (const [anchor, pairs] of restoreGroups) {
+      startFlipAnimation(anchor, pairs, { ignoreViewport: true })
+    }
+  }
 }
 
 export { RESULT_CLASS, SPACER_CLASS, PROCESSED_ATTR, EDIT_ATTR, STYLE_ORIG_ATTR, OVERRIDDEN_PROPS, getVisibleText }

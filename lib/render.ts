@@ -1,5 +1,11 @@
 import { RESULT_CLASS, SPACER_CLASS, PROCESSED_ATTR, EDIT_ATTR, STYLE_ORIG_ATTR, OVERRIDDEN_PROPS, buildBlockSource, buildAttributeSource, trimmedRuns, swapTextNodes, type TranslatableBlock } from './dom'
 import { buildMarkedSource, isPassthroughRun, splitTranslation, stripMarkers } from './align'
+import {
+  FLIP_STYLES_TEXT,
+  cancelFlipAnimations,
+  startFlipAnimation,
+  type FlipRunPair,
+} from './flip-animation'
 import type { RenderMode } from './storage'
 import { LANGUAGES_SORTED } from './languages'
 
@@ -100,6 +106,7 @@ const STYLES_TEXT = `
     .${RETRY_CLASS}:hover {
       opacity: 1;
     }
+    ${FLIP_STYLES_TEXT}
   `
 
 let sharedSheet: CSSStyleSheet | null = null
@@ -379,6 +386,10 @@ export function repositionTranslation(element: HTMLElement, expectedText: string
 export interface RenderOpts {
   renderMode?: RenderMode
   skipSelectors?: string[]
+  /** Play the vertical flip + scramble reveal in translation-only mode. */
+  flipAnimation?: boolean
+  /** Called after async animation DOM writes so observers can discard them. */
+  onDomMutate?: () => void
 }
 
 // Removes an injected wrapper plus the spacer (`<br>` or single space) put in
@@ -443,6 +454,7 @@ export function replaceWithTranslation(
     for (let i = 0; i < blocks.length; i++) {
       const { element, text } = blocks[i]
       const translated = translations[i]
+      cancelFlipAnimations(element)
       const { nodes, texts, head, tail } = trimmedRuns(element, opts.skipSelectors)
       if (texts.length === 0) {
         // Nothing to write into; a ring here would spin with no text behind it.
@@ -476,11 +488,26 @@ export function replaceWithTranslation(
       if (!isPassthroughRun(texts[0]!)) writes[0] = head + writes[0]!
       const lastRun = texts.length - 1
       if (!isPassthroughRun(texts[lastRun]!)) writes[lastRun] = writes[lastRun]! + tail
+      const froms = opts.flipAnimation ? nodes.map((node) => node.data) : null
       swapTextNodes(nodes, writes)
       // Token must equal what currentBlockSource computes now that the runs
       // hold the translated text. Recomputed from the mutated DOM rather than
       // from `writes`, so a piece translating to empty cannot make them differ.
       element.setAttribute('data-imp-text', buildBlockSource(element, opts.skipSelectors))
+      if (froms) {
+        const pairs: FlipRunPair[] = []
+        for (let k = 0; k < nodes.length; k++) {
+          const from = froms[k]!
+          const to = writes[k]!
+          if (from !== to) pairs.push({ node: nodes[k]!, from, to })
+        }
+        if (pairs.length > 0) {
+          ensureStyles()
+          const root = element.getRootNode()
+          if (root instanceof ShadowRoot) ensureShadowStyles(root)
+          startFlipAnimation(element, pairs, { onDomMutate: opts.onDomMutate })
+        }
+      }
     }
     return
   }
@@ -536,6 +563,7 @@ function collectAllErrorBlocks(): TranslatableBlock[] {
 function appendRetryButton(
   wrapper: HTMLElement,
   onRetry: (blocks: TranslatableBlock[]) => void,
+  hideLoading = false,
 ) {
   const retryBtn = document.createElement('button')
   retryBtn.className = RETRY_CLASS
@@ -546,7 +574,10 @@ function appendRetryButton(
     const allErrors = collectAllErrorBlocks()
     for (const { element: el } of allErrors) {
       const w = el.querySelector(`.${RESULT_CLASS}`)
-      if (w) {
+      if (!w) continue
+      if (hideLoading) {
+        removeInjectedWrapper(w)
+      } else {
         w.className = `${RESULT_CLASS} ${LOADING_CLASS}`
         w.textContent = ''
       }
@@ -592,7 +623,7 @@ export function replaceWithError(
         wrapper.className = `${RESULT_CLASS} ${ERROR_CLASS}`
         wrapper.textContent = ''
       }
-      appendRetryButton(wrapper, onRetry)
+      appendRetryButton(wrapper, onRetry, opts.flipAnimation === true)
       continue
     }
 
