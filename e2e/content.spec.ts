@@ -371,11 +371,11 @@ test('translation-only replaces text in place preserving links', async ({ contex
   await page.request.post(`${baseURL}/mock/delays`, {
     data: { delays: [{ text: 'This is the home page for testing translation.', ms: 3000 }] },
   })
-  await setSettings(context, { renderMode: 'translation-only' })
+  await setSettings(context, { renderMode: 'translation-only', flipAnimation: false })
   await startTranslation(page)
 
-  // Same per-block ring as bilingual, appended after the source, which stays
-  // readable throughout.
+  // Same per-block ring as bilingual when flip animation is disabled,
+  // appended after the source, which stays readable throughout.
   const ring = page.locator('.imp-translate-result.imp-translate-loading')
   await expect.poll(async () => ring.count(), { timeout: 15000 }).toBeGreaterThan(0)
   await expect(page.locator('p').first()).toContainText(
