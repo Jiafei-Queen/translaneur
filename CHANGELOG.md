@@ -6,6 +6,16 @@ All notable changes to Translaneur, from the fork point of
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- Vertical roller-flip animation for translation-only mode: translated text flips
+  into place — and back to the original when restoring — in a staggered
+  left-to-right wave without showing per-block loading spinners. Controlled by
+  the new "Flip animation" setting in Options (on by default) — see
+  `docs/rendering/flip-animation.md`.
+
 ## [0.3.1] - 2026-10-06
 
 ### Added
